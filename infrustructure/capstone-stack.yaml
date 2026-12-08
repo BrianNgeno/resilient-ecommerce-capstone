@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Resilient Container Platform Capstone - SQS, ECR, ECS Scaling, and AWS Backup
+Description: Resilient Container Platform Capstone - Phase 1 (SQS, ECR, ECS Cluster, and AWS Backup)
 
 Parameters:
   ProjectName:
@@ -8,13 +8,6 @@ Parameters:
   EcsClusterName:
     Type: String
     Default: ecommerce-cluster
-  WorkerServiceName:
-    Type: String
-    Default: ecommerce-worker-service
-  TargetMessagesPerTask:
-    Type: Number
-    Default: 10
-    Description: Target number of visible SQS messages per Fargate worker task
 
 Resources:
   OrdersQueue:
@@ -89,49 +82,6 @@ Resources:
           - ConditionType: STRINGEQUALS
             ConditionKey: BackupDaily
             ConditionValue: "true"
-
-  AppAutoScalingRole:
-    Type: AWS::IAM::Role
-    Properties:
-      RoleName: !Sub "${ProjectName}-autoscaling-role"
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: application-autoscaling.amazonaws.com
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceAutoscaleRole
-
-  WorkerScalableTarget:
-    Type: AWS::ApplicationAutoScaling::ScalableTarget
-    Properties:
-      ServiceNamespace: ecs
-      ScalableDimension: ecs:service:DesiredCount
-      ResourceId: !Sub "service/${EcsClusterName}/${WorkerServiceName}"
-      RoleARN: !GetAtt AppAutoScalingRole.Arn
-      MinCapacity: 1
-      MaxCapacity: 6
-
-  WorkerQueueScalingPolicy:
-    Type: AWS::ApplicationAutoScaling::ScalingPolicy
-    DependsOn: WorkerScalableTarget
-    Properties:
-      PolicyName: !Sub "${ProjectName}-sqs-backlog-scaling"
-      PolicyType: TargetTrackingScaling
-      ScalingTargetId: !Ref WorkerScalableTarget
-      TargetTrackingScalingPolicyConfiguration:
-        TargetValue: !Ref TargetMessagesPerTask
-        ScaleInCooldown: 120
-        ScaleOutCooldown: 60
-        CustomizedMetricSpecification:
-          MetricName: ApproximateNumberOfMessagesVisible
-          Namespace: AWS/SQS
-          Statistic: Average
-          Dimensions:
-            - Name: QueueName
-              Value: !GetAtt OrdersQueue.QueueName
 
 Outputs:
   QueueUrl:

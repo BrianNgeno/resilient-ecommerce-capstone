@@ -8,13 +8,8 @@
 - **CI/CD:** AWS CodePipeline + AWS CodeBuild building Docker images for `web` and `worker`, pushing to Amazon ECR, and updating ECS.
 
 ## Architecture Diagram
-![Architecture Diagram](./docs/architecture-diagram.png)
+![Architecture Diagram](./Screenshots/architecture-diagram.png)
 
-## CI/CD Proof
-![CodePipeline Execution](./docs/codepipeline-success.png)
-
-## Scaling Proof
-![CloudWatch Scaling Metric](./docs/cloudwatch-scaling.png)
 
 ## DR Runbook & Failover Proof
 - **Backup Plan:** Automated daily backups via AWS Backup vault (`ecommerce-capstone-backup-vault`) for resources tagged `BackupDaily=true`.
