@@ -1,0 +1,144 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Resilient Container Platform Capstone - SQS, ECR, ECS Scaling, and AWS Backup
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: ecommerce-capstone
+  EcsClusterName:
+    Type: String
+    Default: ecommerce-cluster
+  WorkerServiceName:
+    Type: String
+    Default: ecommerce-worker-service
+  TargetMessagesPerTask:
+    Type: Number
+    Default: 10
+    Description: Target number of visible SQS messages per Fargate worker task
+
+Resources:
+  OrdersQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${ProjectName}-orders-queue"
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 345600
+
+  WebEcrRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${ProjectName}-web"
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  WorkerEcrRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${ProjectName}-worker"
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Ref EcsClusterName
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Properties:
+      BackupVaultName: !Sub "${ProjectName}-backup-vault"
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-backup-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: backup.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
+
+  DailyBackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub "${ProjectName}-daily-db-backup"
+        BackupPlanRule:
+          - RuleName: DailySnapshotAt0200UTC
+            TargetBackupVault: !Ref BackupVault
+            ScheduleExpression: "cron(0 2 * * ? *)"
+            Lifecycle:
+              DeleteAfterDays: 14
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref DailyBackupPlan
+      BackupSelection:
+        SelectionName: !Sub "${ProjectName}-tagged-db-resources"
+        IamRoleArn: !GetAtt BackupRole.Arn
+        ListOfTags:
+          - ConditionType: STRINGEQUALS
+            ConditionKey: BackupDaily
+            ConditionValue: "true"
+
+  AppAutoScalingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-autoscaling-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: application-autoscaling.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceAutoscaleRole
+
+  WorkerScalableTarget:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Properties:
+      ServiceNamespace: ecs
+      ScalableDimension: ecs:service:DesiredCount
+      ResourceId: !Sub "service/${EcsClusterName}/${WorkerServiceName}"
+      RoleARN: !GetAtt AppAutoScalingRole.Arn
+      MinCapacity: 1
+      MaxCapacity: 6
+
+  WorkerQueueScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    DependsOn: WorkerScalableTarget
+    Properties:
+      PolicyName: !Sub "${ProjectName}-sqs-backlog-scaling"
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref WorkerScalableTarget
+      TargetTrackingScalingPolicyConfiguration:
+        TargetValue: !Ref TargetMessagesPerTask
+        ScaleInCooldown: 120
+        ScaleOutCooldown: 60
+        CustomizedMetricSpecification:
+          MetricName: ApproximateNumberOfMessagesVisible
+          Namespace: AWS/SQS
+          Statistic: Average
+          Dimensions:
+            - Name: QueueName
+              Value: !GetAtt OrdersQueue.QueueName
+
+Outputs:
+  QueueUrl:
+    Value: !Ref OrdersQueue
+  QueueArn:
+    Value: !GetAtt OrdersQueue.Arn
+  WebRepositoryUri:
+    Value: !GetAtt WebEcrRepository.RepositoryUri
+  WorkerRepositoryUri:
+    Value: !GetAtt WorkerEcrRepository.RepositoryUri
